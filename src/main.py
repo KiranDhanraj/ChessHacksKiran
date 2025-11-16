@@ -130,6 +130,12 @@ def evaluate_board(board: chess.Board):
             eval -= value
             eval -= pst[chess.square_mirror(square)]  # Black uses mirrored index
 
+    if board.is_check():
+        if board.turn == chess.WHITE:
+            eval -= 50   
+        else:
+            eval += 50  
+
     # ============================================================
     # 2. HANGING PIECES
     # ============================================================
@@ -293,7 +299,7 @@ class MinimaxSearcher:
 
         best_move = None
 
-        policy_moves = [m for (m, _) in predict_legal_move(model_K, board.fen(), device, top_k=10)]
+        policy_moves = [m for (m, _) in predict_legal_move(model_K, board.fen(), device, top_k=15)]
         tactical_moves = [m for m in board.legal_moves if board.is_capture(m) or board.gives_check(m)]
 
         moves = policy_moves[:]  
@@ -379,7 +385,7 @@ class MinimaxSearcher:
 
 
 
-searcher = MinimaxSearcher(evaluator=evaluate_board, max_depth=4)
+searcher = MinimaxSearcher(evaluator=evaluate_board, max_depth=3)
 
     
 
