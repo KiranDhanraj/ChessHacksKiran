@@ -12,23 +12,28 @@ import torch.nn as nn
 import numpy as np
 from typing import Optional, Callable
 import time
+import random
 
  
 
     
-
-
-nn_cache = {}
-
-def evaluate_board(board: chess.Board):
-
-    piece_value= {
+piece_value= {
         chess.PAWN: 100.0, 
         chess.KNIGHT: 320.0, 
         chess.BISHOP: 330.0, 
         chess.ROOK:500.0, 
         chess.QUEEN: 900.0,
         chess.KING: 0.0}
+
+
+nn_cache = {}
+
+
+
+def evaluate_board(board: chess.Board):
+
+    
+
 
     PAWN_TABLE = [
     0,  0,  0,  0,  0,  0,  0,  0,
@@ -158,7 +163,7 @@ def evaluate_board(board: chess.Board):
 
     board.turn = original_turn
 
-    eval += 10 * (white_mob - black_mob)
+    eval += 3 * (white_mob - black_mob)
 
     return eval
 
@@ -246,6 +251,7 @@ model_path = Path(__file__).parent.parent / 'models' / 'best_model.pth'
 model_K.load_state_dict(torch.load(str(model_path), map_location=device))
 # Set to evaluation mode
 model_K.eval()
+
 def predict_legal_move(model, fen, device, top_k=5):
     if fen in nn_cache:
         return nn_cache[fen]
@@ -274,6 +280,8 @@ class MinimaxSearcher:
         self.nodes_searched = 0
 
     def search(self, board):
+        
+
         self.nodes_searched = 0
 
         maximizing_player = (board.turn == chess.WHITE)
@@ -304,7 +312,7 @@ class MinimaxSearcher:
                                   beta=float('inf'),
                                   maximizing=not maximizing_player)
             board.pop()
-
+            
             if maximizing_player:
                 if value > best_value:
                     best_value = value
@@ -318,6 +326,7 @@ class MinimaxSearcher:
 
 
     def _minimax(self, board, depth, alpha, beta, maximizing):
+
         self.nodes_searched += 1
        
 
@@ -345,6 +354,8 @@ class MinimaxSearcher:
                 value = self._minimax(board, depth - 1, alpha, beta, False)
                 board.pop()
 
+                
+
                 max_eval = max(max_eval, value)
                 alpha = max(alpha, value)
                 if beta <= alpha:
@@ -357,6 +368,8 @@ class MinimaxSearcher:
                 value = self._minimax(board, depth - 1, alpha, beta, True)
                 board.pop()
 
+                
+
                 min_eval = min(min_eval, value)
                 beta = min(beta, value)
                 if beta <= alpha:
@@ -366,7 +379,7 @@ class MinimaxSearcher:
 
 
 
-searcher = MinimaxSearcher(evaluator=evaluate_board, max_depth=3)
+searcher = MinimaxSearcher(evaluator=evaluate_board, max_depth=4)
 
     
 
