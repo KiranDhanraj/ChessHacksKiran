@@ -1,5 +1,4 @@
-﻿# %% [code] {"execution":{"iopub.status.busy":"2025-11-15T19:30:07.534605Z","iopub.execute_input":"2025-11-15T19:30:07.535373Z","iopub.status.idle":"2025-11-15T19:30:11.044416Z","shell.execute_reply.started":"2025-11-15T19:30:07.535344Z","shell.execute_reply":"2025-11-15T19:30:11.043823Z"},"jupyter":{"outputs_hidden":false}}
-
+﻿
 
 import numpy as np
 import pandas as pd 
