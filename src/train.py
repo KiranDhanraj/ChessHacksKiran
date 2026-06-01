@@ -1,5 +1,4 @@
-﻿# %% [code] {"execution":{"iopub.status.busy":"2025-11-15T19:30:07.534605Z","iopub.execute_input":"2025-11-15T19:30:07.535373Z","iopub.status.idle":"2025-11-15T19:30:11.044416Z","shell.execute_reply.started":"2025-11-15T19:30:07.535344Z","shell.execute_reply":"2025-11-15T19:30:11.043823Z"},"jupyter":{"outputs_hidden":false}}
-
+﻿
 
 import numpy as np
 import pandas as pd 
@@ -24,7 +23,18 @@ image = modal.Image.debian_slim().pip_install(
     "pandas",
     "chess"
 )
+print("hello")
 
+pgn_path = "/data/games-2.5s.pgn"
+game_list_pgn=[]
+with open (pgn_path, encoding ='utf-8') as pgn_file:
+    
+    while True:
+            game= chess.pgn.read_game(pgn_file)
+            if game is None:
+                break
+            game_list_pgn.append(game)
+            
 
 
 

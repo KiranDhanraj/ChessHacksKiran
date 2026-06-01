@@ -5,6 +5,8 @@ venv
 .env
 devtools
 data/games-2.5s.pgn
+src/data/games-2.5s.pgn
+src/data/chessData.csv/chessData.csv
 .vs/
 *.user
 *.suo

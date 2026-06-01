@@ -92,3 +92,13 @@ By default, the Next.js app will automatically reload (dismount and remount the 
 Keep in mind that you fully own all of this code! This entire devtool system runs locally, so feel free to modify it however you want. This is just designed as scaffolding to help you get started.
 
 If you need further help, please first check out the [docs](https://docs.chesshacks.dev/). If you still need help, please join our [Discord](https://docs.chesshacks.dev/resources/discord) and ask for help.
+# Enviorment Instructions
+To set up your development environment for the Bot, follow these steps:
+1. **Create a Python Virtual Environment**:
+   Open your terminal and navigate to the root directory of your project. Run the following command to create a virtual environment:
+   ```bash
+   python -m venv .venv
+   venv\Scripts\activate
+   pip install -r requirements.txt
+   ``` 
+   

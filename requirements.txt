@@ -18,3 +18,4 @@ uvicorn==0.38.0
 pandas
 torch
 numpy
+modal

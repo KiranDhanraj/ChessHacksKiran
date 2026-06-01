@@ -1,6 +1,3 @@
-from asyncio.constants import DEBUG_STACK_DEPTH
-from calendar import c
-from re import M
 from .utils import chess_manager, GameContext
 
 from chess import Move
@@ -9,413 +6,308 @@ import os
 from pathlib import Path
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import numpy as np
 from typing import Optional, Callable
 import time
-
- 
-
-    
-
-
-nn_cache = {}
-
-def evaluate_board(board: chess.Board):
-
-    piece_value= {
-        chess.PAWN: 100.0, 
-        chess.KNIGHT: 320.0, 
-        chess.BISHOP: 330.0, 
-        chess.ROOK:500.0, 
-        chess.QUEEN: 900.0,
-        chess.KING: 0.0}
-
-    PAWN_TABLE = [
-    0,  0,  0,  0,  0,  0,  0,  0,
-    5,  5,  5,  5,  5,  5,  5,  5,
-    1,  1,  2,  3,  3,  2,  1,  1,
-    0,  0,  1,  2,  2,  1,  0,  0,
-    0,  0,  0,  2,  2,  0,  0,  0,
-    0,  0, -1,  0,  0, -1,  0,  0,
-    5, 10, 10,-20,-20, 10, 10,  5,
-    0,  0,  0,  0,  0,  0,  0,  0
-    ]
-
-    KNIGHT_TABLE = [
-    -50,-40,-30,-30,-30,-30,-40,-50,
-    -40,-20,  0,  0,  0,  0,-20,-40,
-    -30,  0, 10, 15, 15, 10,  0,-30,
-    -30,  5, 15, 20, 20, 15,  5,-30,
-    -30,  0, 15, 20, 20, 15,  0,-30,
-    -30,  5, 10, 15, 15, 10,  5,-30,
-    -40,-20,  0,  5,  5,  0,-20,-40,
-    -50,-40,-30,-30,-30,-30,-40,-50
-    ]
-
-    BISHOP_TABLE = [
-    -20,-10,-10,-10,-10,-10,-10,-20,
-    -10,  0,  0,  0,  0,  0,  0,-10,
-    -10,  0,  5, 10, 10,  5,  0,-10,
-    -10,  5,  5, 10, 10,  5,  5,-10,
-    -10,  0, 10, 10, 10, 10,  0,-10,
-    -10, 10, 10, 10, 10, 10, 10,-10,
-    -10,  5,  0,  0,  0,  0,  5,-10,
-    -20,-10,-10,-10,-10,-10,-10,-20
-    ]
-
-    ROOK_TABLE = [
-    0,  0,  0,  0,  0,  0,  0,  0,
-    5, 10, 10, 10, 10, 10, 10,  5,
-   -5,  0,  0,  0,  0,  0,  0, -5,
-   -5,  0,  0,  0,  0,  0,  0, -5,
-   -5,  0,  0,  0,  0,  0,  0, -5,
-   -5,  0,  0,  0,  0,  0,  0, -5,
-   -5,  0,  0,  0,  0,  0,  0, -5,
-    0,  0,  0,  5,  5,  0,  0,  0
-    ]
-
-    QUEEN_TABLE = [
-    -20,-10,-10, -5, -5,-10,-10,-20,
-    -10,  0,  0,  0,  0,  0,  0,-10,
-    -10,  0,  5,  5,  5,  5,  0,-10,
-     -5,  0,  5,  5,  5,  5,  0, -5,
-      0,  0,  5,  5,  5,  5,  0, -5,
-    -10,  5,  5,  5,  5,  5,  0,-10,
-    -10,  0,  5,  0,  0,  0,  0,-10,
-    -20,-10,-10, -5, -5,-10,-10,-20
-    ]
-
-    KING_TABLE = [
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -20,-30,-30,-40,-40,-30,-30,-20,
-    -10,-20,-20,-20,-20,-20,-20,-10,
-     20, 20,  0,  0,  0,  0, 20, 20,
-     20, 30, 10,  0,  0, 10, 30, 20
-    ]
-
-    position_table ={
-        chess.PAWN: PAWN_TABLE,
-        chess.KNIGHT: KNIGHT_TABLE,
-        chess.BISHOP: BISHOP_TABLE,
-        chess.ROOK: ROOK_TABLE,
-        chess.QUEEN: QUEEN_TABLE,
-        chess.KING: KING_TABLE}
-
-    eval = 0
-
-    # ============================================================
-    # 1. MATERIAL + PST
-    # ============================================================
-
-    for square in chess.SQUARES:
-        piece = board.piece_at(square)
-        if not piece:
-            continue
-
-        value = piece_value[piece.piece_type]
-        pst   = position_table[piece.piece_type]
-
-        if piece.color == chess.WHITE:
-            eval += value
-            eval += pst[square]               # White uses normal index
-        else:
-            eval -= value
-            eval -= pst[chess.square_mirror(square)]  # Black uses mirrored index
-
-    # ============================================================
-    # 2. HANGING PIECES
-    # ============================================================
-
-    for square in chess.SQUARES:
-        piece = board.piece_at(square)
-        if not piece:
-            continue
-
-        attackers = board.attackers(not piece.color, square)
-        defenders = board.attackers(piece.color, square)
-
-        if attackers and not defenders:
-            value = piece_value[piece.piece_type]
-            if piece.color == chess.WHITE:
-                eval -= value     # white loses a piece
-            else:
-                eval += value     # black loses a piece
-
-    # ============================================================
-    # 3. MOBILITY
-    # ============================================================
-
-    original_turn = board.turn
-
-    board.turn = chess.WHITE
-    white_mob = len(list(board.legal_moves))
-
-    board.turn = chess.BLACK
-    black_mob = len(list(board.legal_moves))
-
-    board.turn = original_turn
-
-    eval += 10 * (white_mob - black_mob)
-
-    return eval
+import random
+import subprocess
+import threading
+import queue
 
 
-
-######################################################
-
-
-
-
-
-
-def board_to_tensor(board : chess.Board): 
-    #
-    piece_encode= {
-        chess.PAWN: 0, 
-        chess.KNIGHT: 1, 
-        chess.BISHOP: 2, 
-        chess.ROOK:3, 
-        chess.QUEEN: 4,
-        chess.KING: 5 
-        }
-
-    tensor=np.zeros ( (13, 8, 8), dtype=np.float32) 
-    #creates a 12 x 8 x 8 tensor. the 8x8 represents the board, 
-    #while the array of 12 is acts as a one-hot encoding for the pieces
-
-    #iterates over all squares on a chessboard
-    if board.turn ==chess.WHITE:
-        tensor[12, : ,:] =1.0
-    for square in chess.SQUARES:
-        piece=board.piece_at(square)
-        if piece:
-            row = chess.square_rank(square)
-            col= chess.square_file(square)
-            if piece.color == chess.WHITE:
-                piece_value= piece_encode[piece.piece_type]
-                tensor[piece_value, row, col] =1.0
-                
-            else: 
-                piece_value= piece_encode[piece.piece_type] + 6
-                tensor[piece_value, row, col]=1.0
-            
-    return tensor
-class CnnModel (nn.Module):
-    def __init__(self):
-        super().__init__()  # Initialize parent class
-        self.features = nn.Sequential(
-            # Conv block 1
-            nn.Conv2d(13, 64, kernel_size=3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(), #activation
-            
-            # Conv block 2
-            nn.Conv2d(64, 128, kernel_size=3, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(),#activation
-            
-            # Conv block 3
-            nn.Conv2d(128, 256, kernel_size=3, padding=1),
-            nn.BatchNorm2d(256),
-            nn.ReLU(),#activation
-            )
-       
-        self.classifier = nn.Sequential(
-            nn.Flatten(),                      # Step 1: (256, 8, 8) → (16384,)
-            nn.Linear(256 * 8 * 8, 1024),     # Step 2: 16384 → 1024 neurons
-            nn.ReLU(),                         # Step 3: Activation
-            nn.Dropout(0.3),                   # Step 4: Regularization (prevent overfitting)
-            nn.Linear(1024, 4096)             # Step 5: 1024 → 4096 (OUTPUT LAYER)
-            )
-    
-    def forward(self, x):
-        x = self.features(x)      # Step 1: go through feature layer and detect features
-        x = self.classifier(x)    # Step 2: Make prediction
-        return x
+piece_value = {
+    chess.PAWN: 100.0,
+    chess.KNIGHT: 320.0,
+    chess.BISHOP: 330.0,
+    chess.ROOK: 500.0,
+    chess.QUEEN: 900.0,
+    chess.KING: 0.0,
+}
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-# Create model instance
-model_K = CnnModel().to(device)
 
-# Load saved weights
-model_path = Path(__file__).parent.parent / 'models' / 'best_model.pth'
-model_K.load_state_dict(torch.load(str(model_path), map_location=device))
-# Set to evaluation mode
-model_K.eval()
-def predict_legal_move(model, fen, device, top_k=5):
-    if fen in nn_cache:
-        return nn_cache[fen]
-    board= chess.Board(fen)
-    board_tensor=torch.FloatTensor(board_to_tensor(board))
-    board_tensor = board_tensor.unsqueeze(0).to(device)  # shape=(1,13,8,8)
-    with torch.no_grad():
-        output = model(board_tensor)
-        probs = torch.softmax(output, dim=1)[0]
-    legal_moves = []
-    for move in board.legal_moves:
-        idx = move.from_square * 64 + move.to_square
-        legal_moves.append((move, probs[idx].item()))
+# ── NNUE model definition (reference; not instantiated at runtime) ────────────
+# Used by export_weights.py. Architecture must stay in sync with that script.
+class nnue(nn.Module):
+    def __init__(self, hidden_size=256):
+        super().__init__()
+        self.emb = nn.EmbeddingBag(
+            num_embeddings=40960,
+            embedding_dim=hidden_size,
+            mode="sum",
+        )
+        nn.init.uniform_(self.emb.weight, -0.01, 0.01)
+        self.emb_bias = nn.Parameter(torch.zeros(hidden_size))
+        self.fc1 = nn.Linear(2 * hidden_size, 32)
+        self.fc2 = nn.Linear(32, 32)
+        self.fc3 = nn.Linear(32, 1)
 
-    legal_moves.sort(key=lambda x: x[1], reverse=True)
-    result= legal_moves[:top_k]
-    nn_cache[fen] = result
-
-    return result
-
-class MinimaxSearcher:
-
-    def __init__(self, evaluator, max_depth=3):
-        self.evaluator = evaluator
-        self.max_depth = max_depth
-        self.nodes_searched = 0
-
-    def search(self, board):
-        self.nodes_searched = 0
-
-        maximizing_player = (board.turn == chess.WHITE)
-
-        if maximizing_player:
-            best_value = float('-inf')
-        else:
-            best_value = float('inf')
-
-        best_move = None
-
-        policy_moves = [m for (m, _) in predict_legal_move(model_K, board.fen(), device, top_k=10)]
-        tactical_moves = [m for m in board.legal_moves if board.is_capture(m) or board.gives_check(m)]
-
-        moves = policy_moves[:]  
-
-        for m in tactical_moves:
-            if m not in moves:
-                moves.append(m)
+    def forward(self, cur_indices, cur_offsets, op_indices, op_offsets):
+        cur = torch.clamp(self.emb(cur_indices, cur_offsets) + self.emb_bias, 0.0, 1.0)
+        op  = torch.clamp(self.emb(op_indices,  op_offsets)  + self.emb_bias, 0.0, 1.0)
+        x = torch.cat([cur, op], dim=1)
+        x = F.relu(self.fc1(x))
+        x = F.relu(self.fc2(x))
+        x = torch.sigmoid(self.fc3(x))
+        return x
 
 
+# ════════════════════════════════════════════════════════════════════════════════
+# PREVIOUS PYTHON IMPLEMENTATION — commented out, replaced by C++ UCI engine.
+# Keep for reference. Uncomment temporarily if you need a working fallback
+# while iterating on the C++ engine.
+# ════════════════════════════════════════════════════════════════════════════════
 
-        for move in moves:
-            board.push(move)
-            value = self._minimax(board,
-                                  depth=self.max_depth - 1,
-                                  alpha=float('-inf'),
-                                  beta=float('inf'),
-                                  maximizing=not maximizing_player)
-            board.pop()
+# nn_cache = {}
 
-            if maximizing_player:
-                if value > best_value:
-                    best_value = value
-                    best_move = move
-            else:
-                if value < best_value:
-                    best_value = value
-                    best_move = move
+# def half_halfkp(board, pov):
+#     true_indicies = []
+#     flip = (pov == chess.BLACK)
+#     king_sq = board.king(pov)
+#     if flip:
+#         king_sq ^= 56
+#     for pos, piece in board.piece_map().items():
+#         if piece.piece_type == chess.KING:
+#             continue
+#         sq = pos ^ 56 if flip else pos
+#         color_bit = 0 if piece.color == pov else 1
+#         piece_type = piece.piece_type - 1  # pawn=0 .. queen=4
+#         true_indicies.append(
+#             king_sq * 640 + sq * 10 + color_bit * 5 + piece_type)
+#     return true_indicies
+#
+# def full_halfkp(board: chess.Board):
+#     return half_halfkp(board, board.turn), half_halfkp(board, not board.turn)
+#
+# nnue_model_path = Path(__file__).resolve().parent.parent / 'models' / 'nnue_weights10.pt'
+# nnue_model = nnue().to(device)
+# nnue_state = torch.load(nnue_model_path, map_location=device)
+# nnue_model.load_state_dict(nnue_state)
+# nnue_model.eval()
+#
+# def evaluate_board(board: chess.Board):
+#     cur_indices, op_indices = full_halfkp(board)
+#     cur_indices = torch.tensor(cur_indices, dtype=torch.long, device=device)
+#     op_indices  = torch.tensor(op_indices,  dtype=torch.long, device=device)
+#     cur_offsets = torch.tensor([0], dtype=torch.long, device=device)
+#     op_offsets  = torch.tensor([0], dtype=torch.long, device=device)
+#     with torch.no_grad():
+#         return float(nnue_model(cur_indices, cur_offsets, op_indices, op_offsets).item())
+#
+# _MVV_LVA = [
+#     [0,   0,   0,   0,   0,   0,   0],   # attacker: none
+#     [0, 105, 104, 103, 102, 101, 100],   # attacker: pawn
+#     [0, 205, 204, 203, 202, 201, 200],   # attacker: knight
+#     [0, 305, 304, 303, 302, 301, 300],   # attacker: bishop
+#     [0, 405, 404, 403, 402, 401, 400],   # attacker: rook
+#     [0, 505, 504, 503, 502, 501, 500],   # attacker: queen
+#     [0, 605, 604, 603, 602, 601, 600],   # attacker: king
+# ]
+#
+# def order_moves(board: chess.Board, moves):
+#     def score(move):
+#         s = 0
+#         if board.is_capture(move):
+#             attacker = board.piece_type_at(move.from_square) or 0
+#             victim   = board.piece_type_at(move.to_square)   or 0
+#             if board.is_en_passant(move):
+#                 victim = chess.PAWN
+#             s += _MVV_LVA[attacker][victim]
+#         if board.gives_check(move):
+#             s += 50
+#         if move.promotion:
+#             s += piece_value.get(move.promotion, 0)
+#         return s
+#     return sorted(moves, key=score, reverse=True)
+#
+# class MinimaxSearcher:
+#     def __init__(self, evaluator, max_depth=3):
+#         self.evaluator = evaluator
+#         self.max_depth = max_depth
+#         self.nodes_searched = 0
+#
+#     def search(self, board):
+#         self.nodes_searched = 0
+#         maximizing_player = (board.turn == chess.WHITE)
+#         best_value = float('-inf') if maximizing_player else float('inf')
+#         best_move = None
+#         moves = order_moves(board, list(board.legal_moves))
+#         for move in moves:
+#             board.push(move)
+#             value = self._minimax(board, depth=self.max_depth - 1,
+#                                   alpha=float('-inf'), beta=float('inf'),
+#                                   maximizing=not maximizing_player)
+#             board.pop()
+#             if maximizing_player:
+#                 if value > best_value:
+#                     best_value = value
+#                     best_move = move
+#             else:
+#                 if value < best_value:
+#                     best_value = value
+#                     best_move = move
+#         return best_move
+#
+#     def _minimax(self, board, depth, alpha, beta, maximizing):
+#         self.nodes_searched += 1
+#         if depth == 0 or board.is_game_over():
+#             return self.evaluator(board)
+#         moves_searched = order_moves(board, list(board.legal_moves))
+#         if maximizing:
+#             max_eval = float('-inf')
+#             for move in moves_searched:
+#                 board.push(move)
+#                 value = self._minimax(board, depth - 1, alpha, beta, False)
+#                 board.pop()
+#                 max_eval = max(max_eval, value)
+#                 alpha = max(alpha, value)
+#                 if alpha >= beta:
+#                     break
+#             return max_eval
+#         else:
+#             min_eval = float('inf')
+#             for move in moves_searched:
+#                 board.push(move)
+#                 value = self._minimax(board, depth - 1, alpha, beta, True)
+#                 board.pop()
+#                 min_eval = min(min_eval, value)
+#                 beta = min(beta, value)
+#                 if beta <= alpha:
+#                     break
+#             return min_eval
+#
+# searcher = MinimaxSearcher(evaluator=evaluate_board, max_depth=4)
 
-        return best_move
+
+# ════════════════════════════════════════════════════════════════════════════════
+# C++ UCI ENGINE WRAPPER
+# ════════════════════════════════════════════════════════════════════════════════
+
+_ENGINE_DIR  = Path(__file__).resolve().parent.parent / "engine"
+_ENGINE_BIN  = _ENGINE_DIR / ("nnue_engine.exe" if os.name == "nt" else "nnue_engine")
+_WEIGHTS_BIN = _ENGINE_DIR / "nnue_weights.bin"
 
 
-    def _minimax(self, board, depth, alpha, beta, maximizing):
-        self.nodes_searched += 1
-       
+class UCIEngine:
+    """Subprocess wrapper for a UCI-speaking chess engine."""
 
-        if depth == 0 or board.is_game_over():
-            return self.evaluator(board)
-        if depth >= 2:
-               policy_moves = [m for (m, _) in predict_legal_move(model_K, board.fen(), device, top_k=10)]
-               tactical_moves = [m for m in board.legal_moves if board.is_capture(m) or board.gives_check(m)]
-               moves_searched = policy_moves[:]  
+    def __init__(self, binary: Path, weights: Path):
+        self._proc = subprocess.Popen(
+            [str(binary)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        assert self._proc.stdin is not None
+        assert self._proc.stdout is not None
+        assert self._proc.stderr is not None
+        self._q: queue.Queue[str] = queue.Queue()
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+        self._err_reader = threading.Thread(target=self._stderr_loop, daemon=True)
+        self._err_reader.start()
 
-               for m in tactical_moves:
-                    if m not in moves_searched:
-                        moves_searched.append(m)
+        self._send("uci")
+        self._wait_for("uciok")
+        self._send(f"setoption name WeightsFile value {weights}")
+        self._send("isready")
+        self._wait_for("readyok")
+
+    def _read_loop(self) -> None:
+        for line in self._proc.stdout:
+            self._q.put(line.rstrip())
+
+    def _stderr_loop(self) -> None:
+        for line in self._proc.stderr:
+            print(f"[engine] {line.rstrip()}", flush=True)
+
+    def _send(self, cmd: str) -> None:
+        self._proc.stdin.write(cmd + "\n")
+        self._proc.stdin.flush()
+
+    def _wait_for(self, token: str, timeout: float = 10.0) -> str:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                line = self._q.get(timeout=0.1)
+                if token in line:
+                    return line
+            except queue.Empty:
+                continue
+        raise TimeoutError(f"Engine timed out waiting for '{token}'")
+
+    def search(self, board: chess.Board, movetime_ms: int) -> chess.Move:
+        self._send(f"position fen {board.fen()}")
+        self._send(f"go movetime {movetime_ms}")
+        line = self._wait_for("bestmove", timeout=movetime_ms / 1000 + 5.0)
+        uci_str = line.split()[1]
+        return chess.Move.from_uci(uci_str)
+
+    def new_game(self) -> None:
+        self._send("ucinewgame")
+        self._send("isready")
+        self._wait_for("readyok")
+
+    def close(self) -> None:
+        try:
+            self._send("quit")
+            self._proc.wait(timeout=2)
+        except Exception:
+            self._proc.kill()
 
 
-
-        else:
-            moves_searched= list(board.legal_moves)
-
-        if maximizing:
-            max_eval = float('-inf')
-
-            for move in moves_searched:
-                board.push(move)
-                value = self._minimax(board, depth - 1, alpha, beta, False)
-                board.pop()
-
-                max_eval = max(max_eval, value)
-                alpha = max(alpha, value)
-                if beta <= alpha:
-                    break
-            return max_eval
-        else:
-            min_eval = float('inf')
-            for move in moves_searched:
-                board.push(move)
-                value = self._minimax(board, depth - 1, alpha, beta, True)
-                board.pop()
-
-                min_eval = min(min_eval, value)
-                beta = min(beta, value)
-                if beta <= alpha:
-                    break
-            return min_eval
+_engine: Optional[UCIEngine] = None
 
 
-
-
-searcher = MinimaxSearcher(evaluator=evaluate_board, max_depth=3)
-
-    
-
+def _get_engine() -> Optional[UCIEngine]:
+    global _engine
+    if _engine is not None:
+        return _engine
+    if not _ENGINE_BIN.exists():
+        print(f"[WARN] C++ engine binary not found: {_ENGINE_BIN}")
+        print("       Run  engine/build.ps1  to compile, then restart the devtools.")
+        return None
+    if not _WEIGHTS_BIN.exists():
+        print(f"[WARN] Weights binary not found: {_WEIGHTS_BIN}")
+        print("       Run  python export_weights.py  to generate it.")
+        return None
+    _engine = UCIEngine(_ENGINE_BIN, _WEIGHTS_BIN)
+    print(f"[INFO] Loaded C++ NNUE engine: {_ENGINE_BIN}")
+    return _engine
 
 
 @chess_manager.entrypoint
-def test_func(ctx: GameContext):
-    """
-    Main entrypoint for making moves.
-    """
-    print("Thinking with Minimax...")
+def play_move(ctx: GameContext):
+    board  = ctx.board
+    engine = _get_engine()
 
-    board = ctx.board
-    
-    try:
-        # Run minimax to get best move
-
+    if engine is not None:
+        # Use 1/20th of remaining time, capped at 5 seconds, at least 100 ms
+        movetime = max(100, min(ctx.timeLeft // 20, 5000))
         start = time.time()
-        best_move = searcher.search(board)
-        end = time.time()
+        try:
+            move = engine.search(board, movetime_ms=movetime)
+            print(f"Move time: {time.time() - start:.3f}s  (budget {movetime} ms)")
+            return move
+        except Exception as e:
+            print(f"[ERROR] Engine search failed: {e}")
+            import traceback
+            traceback.print_exc()
 
-        print(f"Move time: {end - start:.3f} seconds")
+    # Fallback: random legal move (engine not yet compiled or crashed)
+    legal_moves = list(board.legal_moves)
+    if not legal_moves:
+        raise ValueError("No legal moves")
+    print("[WARN] Falling back to random move — compile engine/ first.")
+    return random.choice(legal_moves)
 
-        if best_move is None:
-            raise ValueError("Minimax returned no move")
-
-        
-        return best_move
-
-    except Exception as e:
-        print(f"[ERROR] Minimax crashed: {e}")
-        import traceback
-        traceback.print_exc()
-
-        # Fallback: random move
-        legal_moves = list(board.legal_moves)
-        if not legal_moves:
-            ctx.logProbabilities({})
-            raise ValueError("No legal moves")
-
-        move = random.choice(legal_moves)
-        ctx.logProbabilities({m: 1.0 / len(legal_moves) for m in legal_moves})
-        print(f"Fallback random move: {move.uci()}")
-        return move
 
 @chess_manager.reset
-def reset_func(ctx: GameContext):
-    """
-    Reset function called when a new game begins.
-    """
-    nn_cache.clear()
-
+def reset_func(_ctx: GameContext):
+    global _engine
+    if _engine is not None:
+        _engine.new_game()
